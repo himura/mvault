@@ -11,7 +11,7 @@ use crate::download::{Client, Progress};
 use crate::error::{Error, Result};
 use crate::mirror::config::Config;
 use crate::mirror::exclude::Excludes;
-use crate::mirror::{CivitaiPull, Event, HfPull, Mirror, Outcome, Pulled, Selection};
+use crate::mirror::{CivitaiPull, Event, HfPull, Listing, Mirror, Outcome, Pulled, Selection};
 use crate::source::{Defaults, Reference, Source};
 use crate::upstream::civitai::Site;
 use crate::upstream::hf::Hub;
@@ -68,7 +68,9 @@ enum MirrorCommand {
     Init,
     /// Fetch a repository or a model version from its upstream
     Pull(PullArgs),
-    /// List the snapshots of the mirror; with SOURCE, also their files
+    /// Show each snapshot of the mirror with how many of its files it has
+    Status(MirrorStatusArgs),
+    /// List the files of the snapshots of a source
     Ls(MirrorLsArgs),
     /// Write the files nodes read again, from the database of the mirror
     Export,
@@ -77,10 +79,17 @@ enum MirrorCommand {
 }
 
 #[derive(Debug, Args)]
-struct MirrorLsArgs {
+struct MirrorStatusArgs {
     /// A page URL or canonical form, with `@<revision>` for one snapshot
     #[arg(value_name = "SOURCE")]
     source: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct MirrorLsArgs {
+    /// A page URL or canonical form, with `@<revision>` for one snapshot
+    #[arg(value_name = "SOURCE")]
+    source: String,
 }
 
 #[derive(Debug, Args)]
@@ -182,7 +191,10 @@ pub fn execute(cli: Cli, context: &mut Context<'_>) -> Result<()> {
             match mirror.command {
                 MirrorCommand::Init => mirror_init(&root, context),
                 MirrorCommand::Pull(args) => pull(&root, &args, config_dir, context),
-                MirrorCommand::Ls(args) => mirror_ls(&root, args.source.as_deref(), context),
+                MirrorCommand::Status(args) => {
+                    mirror_status(&root, args.source.as_deref(), context)
+                }
+                MirrorCommand::Ls(args) => mirror_ls(&root, &args.source, context),
                 MirrorCommand::Export => {
                     let count = Mirror::open(&root)?.export_all()?;
                     writeln!(context.out, "wrote {count} snapshot(s)")
@@ -350,11 +362,8 @@ fn parse_snapshot(text: &str, root: &std::path::Path) -> Result<(String, Option<
     }
 }
 
-fn mirror_ls(
-    root: &std::path::Path,
-    source: Option<&str>,
-    context: &mut Context<'_>,
-) -> Result<()> {
+/// The snapshots of the mirror, or with `source` those of it.
+fn listings(root: &std::path::Path, source: Option<&str>) -> Result<Vec<Listing>> {
     let mirror = Mirror::open(root)?;
     let (source, revision) = match source {
         Some(text) => {
@@ -370,28 +379,47 @@ fn mirror_ls(
             source.unwrap_or_default()
         )));
     }
+    Ok(listings)
+}
+
+/// `source@revision`, and the names that stand for it.
+fn snapshot_name(listing: &Listing) -> String {
+    let names = if listing.refs.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", listing.refs.join(", "))
+    };
+    format!("{}@{}{names}", listing.source, listing.revision)
+}
+
+fn mirror_status(
+    root: &std::path::Path,
+    source: Option<&str>,
+    context: &mut Context<'_>,
+) -> Result<()> {
     let mut text = String::new();
-    for listing in &listings {
+    for listing in &listings(root, source)? {
         use std::fmt::Write as _;
         let fetched: Vec<_> = listing.files.iter().filter(|file| file.fetched).collect();
         let size: u64 = fetched.iter().filter_map(|file| file.size).sum();
-        let names = if listing.refs.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", listing.refs.join(", "))
-        };
         let _ = writeln!(
             text,
-            "{}@{}{names}  {} of {} file(s) fetched, {}",
-            listing.source,
-            listing.revision,
+            "{}  {} of {} file(s) fetched, {}",
+            snapshot_name(listing),
             fetched.len(),
             listing.files.len(),
             human_size(size)
         );
-        if source.is_none() {
-            continue;
-        }
+    }
+    write!(context.out, "{text}")
+        .map_err(|e| Error::Invalid(format!("cannot write the result: {e}")))
+}
+
+fn mirror_ls(root: &std::path::Path, source: &str, context: &mut Context<'_>) -> Result<()> {
+    let mut text = String::new();
+    for listing in &listings(root, Some(source))? {
+        text.push_str(&snapshot_name(listing));
+        text.push('\n');
         let rows: Vec<[String; 3]> = listing
             .files
             .iter()

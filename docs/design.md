@@ -33,7 +33,7 @@ ML / AI モデルの保管庫 (ミラー) と、計算ノードへの配布ツ�
 
 | 系統 | コマンド | 実行場所 | 必要なもの |
 |---|---|---|---|
-| ミラー | `mvault mirror init / pull / ls / gc / export` | ミラーホスト | ミラーの root、上流のトークン |
+| ミラー | `mvault mirror init / pull / status / ls / gc / export` | ミラーホスト | ミラーの root、上流のトークン |
 | ノード | `mvault init / add / sync / update / ls / status / gc` | workspace | ミラーの URL |
 
 どのコマンドも `--log <debug|trace>` (環境変数 `MVAULT_LOG`) で、何をなぜしたかのログを stderr に書く。`off` (既定) で書かない。
@@ -200,9 +200,12 @@ mvault mirror pull civitai 12345@67890 [--host example.com] [--file-id <id>]... 
 
 - `mvault mirror init`: `public/`、`private/`、DB を作る
   - 他のミラーコマンドは作らない。DB が無ければエラーにする (root を打ち間違えたときに、空のミラーを作って成功しないように)
-- `mvault mirror ls [source[@<revision>]]`: ミラーにある snapshot を 1 行ずつ、取得済みのファイル数と合計サイズ、その snapshot を指す名前 (`main`、`latest` など) とともに表示する
-  - source を付けると、その snapshot のファイル・サイズ・取得状況も表示する
+- `mvault mirror status [source[@<revision>]]`: ミラーにある snapshot を 1 行ずつ、取得済みのファイル数と合計サイズ、その snapshot を指す名前 (`main`、`latest` など) とともに表示する
+  - source を付けると、その source (`@<revision>` があればその snapshot) だけに絞る
   - `<revision>` は commit / versionId か、それを指す名前。HuggingFace の正規形では `hf:<org>/<repo>@<revision>`、civitai では `@<versionId>`、URL では URL の revision
+  - ノードの `status` と同じく source 基準の一覧。ファイル基準の一覧は `mirror ls`
+- `mvault mirror ls <source>[@<revision>]`: その source の snapshot ごとに、ファイル・サイズ・取得状況を表示する
+  - `<revision>` は `mirror status` と同じ。省くと、その source の snapshot をすべて表示する
 - `mvault mirror gc [-n] [--min-age <期間>]`: どの snapshot からも参照されない blob を消す
   - 作成から `--min-age` (既定 1 日) 経っていないものは消さない
   - blob の削除は 4.2 と同じ書き込みトランザクションの中で、blob 1 つごとに行う。実行中の pull は 1 つ分待たされるだけで、消された blob を使い始めることはない

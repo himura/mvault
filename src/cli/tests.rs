@@ -1115,23 +1115,28 @@ fn init_writes_a_relative_mirror_as_an_absolute_path() {
     assert_eq!(settings, format!("mirrors = [{expected}]\n"));
 }
 
-#[test]
-fn mirror_ls_lists_snapshots_and_with_a_source_their_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let upstream = Upstream::start();
+/// Pulls a repository and a model version into the mirror in `dir`.
+fn pull_both(upstream: &Upstream, dir: &Path) {
     let hf = [
         "pull",
         "hf:example-org/example-model",
         "--exclude",
         "assets",
     ];
-    run(&upstream, dir.path(), &[], &hf).result.unwrap();
-    configure(dir.path(), "[civitai]\ndefault_host = \"example.com\"\n");
-    run(&upstream, dir.path(), &[], &["pull", "civitai:12345"])
+    run(upstream, dir, &[], &hf).result.unwrap();
+    configure(dir, "[civitai]\ndefault_host = \"example.com\"\n");
+    run(upstream, dir, &[], &["pull", "civitai:12345"])
         .result
         .unwrap();
+}
 
-    let all = run(&upstream, dir.path(), &[], &["ls"]);
+#[test]
+fn mirror_status_shows_each_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = Upstream::start();
+    pull_both(&upstream, dir.path());
+
+    let all = run(&upstream, dir.path(), &[], &["status"]);
     all.result.unwrap();
     assert_eq!(
         all.out,
@@ -1147,12 +1152,46 @@ fn mirror_ls_lists_snapshots_and_with_a_source_their_files() {
         format!("hf:example-org/example-model@{COMMIT}"),
         "https://huggingface.co/example-org/example-model/tree/main".to_owned(),
     ] {
+        let one = run(&upstream, dir.path(), &[], &["status", &given]);
+        one.result.unwrap();
+        assert_eq!(
+            one.out,
+            format!(
+                "hf:huggingface.co:example-org/example-model@{COMMIT} (main)  1 of 2 file(s) fetched, 2 B\n"
+            ),
+            "{given}"
+        );
+    }
+
+    let none = run(
+        &upstream,
+        dir.path(),
+        &[],
+        &["status", "hf:example-org/other"],
+    );
+    let error = none.result.unwrap_err().to_string();
+    assert!(
+        error.contains("no snapshot of hf:huggingface.co:example-org/other"),
+        "{error}"
+    );
+}
+
+#[test]
+fn mirror_ls_lists_the_files_of_the_snapshots_of_a_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = Upstream::start();
+    pull_both(&upstream, dir.path());
+
+    for given in [
+        "hf:example-org/example-model".to_owned(),
+        format!("hf:example-org/example-model@{COMMIT}"),
+    ] {
         let one = run(&upstream, dir.path(), &[], &["ls", &given]);
         one.result.unwrap();
         assert_eq!(
             one.out,
             format!(
-                "hf:huggingface.co:example-org/example-model@{COMMIT} (main)  1 of 2 file(s) fetched, 2 B\n  \
+                "hf:huggingface.co:example-org/example-model@{COMMIT} (main)\n  \
                  assets/sample.mp4  6 B  not fetched\n  \
                  config.json        2 B  fetched\n"
             ),
@@ -1163,7 +1202,7 @@ fn mirror_ls_lists_snapshots_and_with_a_source_their_files() {
     version.result.unwrap();
     assert_eq!(
         version.out,
-        "civitai:example.com:12345@67890 (latest)  1 of 2 file(s) fetched, 7 B\n  \
+        "civitai:example.com:12345@67890 (latest)\n  \
          222: extra.zip          -    not fetched\n  \
          111: model.safetensors  7 B  fetched, primary\n"
     );
@@ -1174,4 +1213,5 @@ fn mirror_ls_lists_snapshots_and_with_a_source_their_files() {
         error.contains("no snapshot of hf:huggingface.co:example-org/other"),
         "{error}"
     );
+    assert!(Cli::try_parse_from(["mvault", "mirror", "ls"]).is_err());
 }

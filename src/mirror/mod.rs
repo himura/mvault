@@ -129,7 +129,7 @@ pub struct Collected {
     pub untracked: Vec<PathBuf>,
 }
 
-/// A snapshot of the mirror, as `mirror ls` shows it.
+/// A snapshot of the mirror, as `mirror status` and `mirror ls` show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing {
     /// The source, in canonical form without a version.
